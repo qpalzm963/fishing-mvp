@@ -267,10 +267,12 @@ class MobileSession:
             frame,
             self.frame_index,
             timestamp_s,
-            # Track the remembered button locally in every state: the analyzer verifies it from the
-            # current pixels and falls back to the full search when it is not there (for example on
-            # the result screen), so this keeps the first QTE frame as cheap as the later ones.
-            fast=not recovery.recovering,
+            # Track the remembered button locally so the first QTE frame stays as cheap as the later
+            # ones. The start screen always gets the full search: the result screen can drag the
+            # local track onto a smaller circle below the real button that still scores above the
+            # tap threshold, and the button's top rim then reads as a gauge, so start is never
+            # pressed until the 30 s waiting timeout. Idle frames can afford the full search.
+            fast=not recovery.recovering and self.state != FishingState.WAITING,
             min_local_button_score=config.action.min_confidence,
         )
         analysis_finished_at = self._clock()
