@@ -248,9 +248,36 @@ def test_button_is_tracked_locally_instead_of_searched_every_frame(tmp_path: Pat
     clock = FakeClock()
     calls = _count_full_button_searches(monkeypatch)
     session = MobileSession(tmp_path, package=PACKAGE, clock=clock)
-    _feed(session, clock, _fixture("waiting.jpg"), 8)
+    _feed(session, clock, _fixture("qte.jpg"), 8)
     session.stop()
     assert len(calls) <= 2, f"full search ran {len(calls)} times for 8 identical frames"
+
+
+def test_confident_but_wrong_local_lock_cannot_hide_the_start_button(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Seen on the phone: after a result screen the local track settled on a smaller circle below
+    # the start button and kept scoring above the tap threshold. The real button's rim then read
+    # as a QTE gauge and start was not pressed for 30 s, every few rounds. The start screen must
+    # be re-searched in full so such a lock cannot survive there.
+    from fishing_mvp import vision
+    from fishing_mvp.models import Box
+
+    calls = _count_full_button_searches(monkeypatch)
+
+    def confident_wrong_lock(*args, **kwargs):
+        return Box(40, 160, 30, 30), True, 0.90, {"purple_ratio": 0.2, "saturation": 40.0}
+
+    monkeypatch.setattr(vision, "detect_action_button_nearby", confident_wrong_lock)
+    clock = FakeClock()
+    session = MobileSession(tmp_path, package=PACKAGE, clock=clock)
+    results = _feed(session, clock, _fixture("waiting.jpg"), 6)
+    session.stop()
+    # Every frame analysed while the session already stood on the start screen gets a full search.
+    on_start_screen = sum(1 for item in results[:-1] if item["state"] == "waiting")
+    assert on_start_screen >= 3
+    assert len(calls) >= on_start_screen + 1, f"start screen was fully searched on only {len(calls)} of 6 frames"
+    starts = [item["action"] for item in results if item["action"]]
+    assert starts, "start was never proposed while a wrong local lock was available"
+    assert all(action["y_norm"] > 0.5 for action in starts), "start tap followed the wrong lock"
 
 
 def test_weak_local_button_match_falls_back_to_the_full_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
